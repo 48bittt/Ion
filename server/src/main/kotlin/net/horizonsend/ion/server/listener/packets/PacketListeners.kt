@@ -10,6 +10,9 @@ import net.horizonsend.ion.server.core.IonServerComponent
 import net.horizonsend.ion.server.features.custom.items.type.armor.AscendingMode
 import net.horizonsend.ion.server.features.custom.items.type.armor.StrafingMode
 import net.horizonsend.ion.server.features.custom.items.type.tool.mods.armor.RocketBoostingMod
+import net.horizonsend.ion.server.features.starship.control.weaponry.PlayerStarshipWeaponry
+import net.horizonsend.ion.server.miscellaneous.utils.coordinates.Vec3i
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket
 import org.bukkit.Bukkit
 
@@ -39,6 +42,15 @@ object PacketListeners : IonServerComponent() {
 					if(input.backward) RocketBoostingMod.ascendingMode[player.uniqueId] = AscendingMode.ASCENDING
 				}
 
+			}
+		})
+
+		protocolManager.addPacketListener(object: PacketAdapter(IonServer, PacketType.Play.Client.BLOCK_DIG) {
+			override fun onPacketReceiving(event: PacketEvent) {
+				val packet = event.packet.handle as ServerboundPlayerActionPacket
+				if (packet.action != ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK) return
+
+				PlayerStarshipWeaponry.onBlockClickPacket(event.player, Vec3i(packet.pos.x, packet.pos.y, packet.pos.z))
 			}
 		})
 	}

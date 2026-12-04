@@ -1,5 +1,6 @@
 package net.horizonsend.ion.server.features.starship.control.weaponry
 
+import io.papermc.paper.event.player.PlayerArmSwingEvent
 import net.horizonsend.ion.common.database.schema.misc.PlayerSettings
 import net.horizonsend.ion.server.command.admin.debug
 import net.horizonsend.ion.server.command.admin.debugBanner
@@ -18,27 +19,55 @@ import net.horizonsend.ion.server.features.world.IonWorld.Companion.hasFlag
 import net.horizonsend.ion.server.features.world.WorldFlag
 import net.horizonsend.ion.server.miscellaneous.utils.STAINED_GLASS_PANE_TYPES
 import net.horizonsend.ion.server.miscellaneous.utils.STAINED_GLASS_TYPES
+import net.horizonsend.ion.server.miscellaneous.utils.coordinates.Vec3i
 import net.horizonsend.ion.server.miscellaneous.utils.displayNameString
 import net.horizonsend.ion.server.miscellaneous.utils.isSign
 import net.kyori.adventure.text.minimessage.MiniMessage
 import org.bukkit.Material
+import org.bukkit.block.Block
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
+import org.bukkit.event.block.Action
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerItemHeldEvent
 import org.bukkit.inventory.ItemStack
 import org.bukkit.util.Vector
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object PlayerStarshipWeaponry : IonServerComponent() {
+	private val pendingBlockClicks = ConcurrentHashMap<UUID, Vec3i>()
+	private val firedLeftClicks = mutableSetOf<UUID>()
+
+	fun onBlockClickPacket(player: Player, pos: Vec3i) {
+		pendingBlockClicks[player.uniqueId] = pos
+	}
+
 	@EventHandler(priority = EventPriority.LOW)
 	fun onClick(event: PlayerInteractEvent) {
-		val lastRotationAttempt = PlayerStarshipControl.lastRotationAttempt[event.player.uniqueId]
+		if (event.action.isLeftClick) firedLeftClicks.add(event.player.uniqueId)
+
+		handleClick(event.player, event.action, event.clickedBlock) { event.isCancelled = true }
+	}
+
+	@EventHandler
+	fun onArmSwing(event: PlayerArmSwingEvent) {
+		val player = event.player
+		val clickedPos = pendingBlockClicks.remove(player.uniqueId)
+		val leftClickFired = firedLeftClicks.remove(player.uniqueId)
+
+		if (clickedPos == null || leftClickFired) return
+
+		val (x, y, z) = clickedPos
+		handleClick(player, Action.LEFT_CLICK_BLOCK, player.world.getBlockAt(x, y, z))
+	}
+
+	private fun handleClick(player: Player, action: Action, clickedBlock: Block?, cancelEvent: () -> Unit = {}) {
+		val lastRotationAttempt = PlayerStarshipControl.lastRotationAttempt[player.uniqueId]
 		// Block the double trigger of firing weapons when turning
 		if (lastRotationAttempt != null && System.currentTimeMillis() - lastRotationAttempt < 5) return
-
-		val player = event.player
 
 		player.debugBanner("INTERACT EVENT MANUAL FIRE START")
 		if (!PlayerStarshipControl.isHoldingController(player)) {
@@ -51,15 +80,15 @@ object PlayerStarshipWeaponry : IonServerComponent() {
 
 		player.debug("player is piloting")
 
-		if (event.action.isLeftClick) {
-			event.isCancelled = true
+		if (action.isLeftClick) {
+			cancelEvent()
 		}
 
 		player.debug("player is rclicking")
 
 		val setting = player.getSetting(PlayerSettings::alternateFireButtons)
-		val firingLightWeapons = if (setting == true && event.action.isRightClick) true else if (setting == false && event.action.isLeftClick) true else false
-		val firingHeavyWeapons = if (setting == true && event.action.isLeftClick) true else if (setting == false && event.action.isRightClick) true else false
+		val firingLightWeapons = if (setting == true && action.isRightClick) true else if (setting == false && action.isLeftClick) true else false
+		val firingHeavyWeapons = if (setting == true && action.isLeftClick) true else if (setting == false && action.isRightClick) true else false
 
 		if (firingHeavyWeapons) {
 			val damager = player.damager()
@@ -77,9 +106,9 @@ object PlayerStarshipWeaponry : IonServerComponent() {
 			rightClickTimes.remove(damager)
 		}
 
-		if (event.player.world.hasFlag(WorldFlag.PLANET_SIEGE_WORLD)) return
+		if (player.world.hasFlag(WorldFlag.PLANET_SIEGE_WORLD)) return
 
-		if (event.clickedBlock?.type?.isSign == true) return
+		if (clickedBlock?.type?.isSign == true) return
 
 		player.debug("Didn't click sign, trying to fire")
 
