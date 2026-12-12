@@ -207,6 +207,7 @@ object GasPowerPlantMultiblock : Multiblock(), EntityMultiblock<GasPowerPlantMul
 			if (fuelType !is GasFuel || oxidizerType !is GasOxidizer) return
 
 			val consumed = checkCanisters(inventory, fuelItem, fuel, oxidizerItem, oxidizer) ?: return
+			if (statusManager.status != Component.empty()) setStatus(Component.empty())
 
 			if (powerStorage.getPower() < maxPower) {
 				tickingManager.sleepForTicks(fuelType.cooldown)
@@ -245,6 +246,12 @@ object GasPowerPlantMultiblock : Multiblock(), EntityMultiblock<GasPowerPlantMul
 				return null
 			}
 
+			val emptiedCanisters = listOf(fuelFill, oxidizerFill).count { it - consumed <= 0 }
+			if (!canDiscard(emptiedCanisters)) {
+				setStatus(text("Output full!"))
+				return null
+			}
+
 			if (fuelFill - consumed <= 0) {
 				// Replaces with empty, no need to set fill to zero
 				if (clearEmpty(furnace, fuelItem)) return null
@@ -260,6 +267,12 @@ object GasPowerPlantMultiblock : Multiblock(), EntityMultiblock<GasPowerPlantMul
 			}
 
 			return consumed
+		}
+
+		private fun canDiscard(amount: Int): Boolean {
+			if (amount == 0) return true
+			val discardChest = getInventory(0, 0, 6) ?: return false
+			return LegacyItemUtils.canFit(discardChest, CustomItemKeys.GAS_CANISTER_EMPTY.getValue().constructItemStack(), amount)
 		}
 
 		/** Returns whether the process should be aborted due to a problem **/
