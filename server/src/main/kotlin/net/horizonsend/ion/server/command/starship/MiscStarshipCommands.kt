@@ -82,9 +82,11 @@ import net.kyori.adventure.text.format.NamedTextColor.WHITE
 import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.World
+import org.bukkit.block.Block
 import org.bukkit.entity.Enemy
 import org.bukkit.entity.EntityType
 import org.bukkit.entity.Player
+import org.bukkit.util.BoundingBox
 import org.bukkit.util.Vector
 import java.time.Duration
 import java.util.Locale
@@ -94,6 +96,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
@@ -938,10 +941,31 @@ object MiscStarshipCommands : net.horizonsend.ion.server.command.SLCommand() {
 		val starshipData = DeactivatedPlayerStarships.getContaining(world, x, y, z)
 		val unpiloted = ActiveStarships.findByBlock(world, x, y, z)
 
-		val data = starshipData ?: unpiloted?.data ?: return sender.userError("Could not find starship. Is it detected?")
+		val data = starshipData ?: unpiloted?.data
+			?: getBlocksStoodOn(sender).firstNotNullOfOrNull { DeactivatedPlayerStarships.getContaining(world, it.x, it.y, it.z) ?: ActiveStarships.findByBlock(it)?.data }
+			?: return sender.userError("Could not find starship. Is it detected?")
 
 		PilotedStarships.tryPilot(sender, data)
 		return
+	}
+
+	private fun getBlocksStoodOn(player: Player): List<Block> {
+		val box = player.boundingBox
+		val underFeet = BoundingBox(box.minX, box.minY - 0.02, box.minZ, box.maxX, box.minY, box.maxZ)
+		val topY = floor(underFeet.minY).toInt()
+		val blocks = mutableListOf<Block>()
+
+		for (blockX in floor(underFeet.minX).toInt()..floor(underFeet.maxX).toInt()) {
+			for (blockZ in floor(underFeet.minZ).toInt()..floor(underFeet.maxZ).toInt()) {
+				for (blockY in topY - 1..topY) {
+					val block = player.world.getBlockAt(blockX, blockY, blockZ)
+					val relative = underFeet.clone().shift(-blockX.toDouble(), -blockY.toDouble(), -blockZ.toDouble())
+					if (block.collisionShape.overlaps(relative)) blocks.add(block)
+				}
+			}
+		}
+
+		return blocks
 	}
 
 	private val uploadCooldown = object : PerPlayerCooldown(5L, TimeUnit.SECONDS, bypassPermission = "ion.starship.bypassdownloadlimit") {
